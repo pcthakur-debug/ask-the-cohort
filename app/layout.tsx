@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist } from "next/font/google";
+import Providers from "./providers";
 import "./globals.css";
 
 const geist = Geist({
@@ -18,9 +19,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${geist.variable} h-full`}>
-      <body className="min-h-full bg-[#0f0f0f] text-[#e5e5e5] antialiased" suppressHydrationWarning>
-        {children}
+    <html lang="en" className={`${geist.variable} h-full`} suppressHydrationWarning>
+      <body className="min-h-full antialiased bg-white dark:bg-[#0f0f0f]" suppressHydrationWarning>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
