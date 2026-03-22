@@ -2,7 +2,20 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useTheme } from "next-themes";
-import { supabase, type Question } from "@/lib/supabase";
+import { supabase, type Question, type Answer } from "@/lib/supabase";
+
+function timeAgo(dateStr: string): string {
+  const now = new Date();
+  const then = new Date(dateStr);
+  const seconds = Math.floor((now.getTime() - then.getTime()) / 1000);
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
 
 function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
@@ -31,26 +44,21 @@ function ThemeToggle() {
   );
 }
 
-function timeAgo(dateStr: string): string {
-  const now = new Date();
-  const then = new Date(dateStr);
-  const seconds = Math.floor((now.getTime() - then.getTime()) / 1000);
-  if (seconds < 60) return "just now";
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 export default function Home() {
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [answers, setAnswers] = useState<Record<string, Answer[]>>({});
   const [name, setName] = useState("");
   const [questionText, setQuestionText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [votedIds, setVotedIds] = useState<Set<string>>(new Set());
+  // answerOpen: which question has answer form open
+  const [answerOpen, setAnswerOpen] = useState<string | null>(null);
+  // per-question answer form state
+  const [answerName, setAnswerName] = useState("");
+  const [answerText, setAnswerText] = useState("");
+  const [answerSubmitting, setAnswerSubmitting] = useState(false);
+  const [answerError, setAnswerError] = useState<string | null>(null);
 
   const fetchQuestions = useCallback(async () => {
     const { data, error } = await supabase
@@ -61,9 +69,25 @@ export default function Home() {
     if (!error && data) setQuestions(data as Question[]);
   }, []);
 
+  const fetchAnswers = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("answers")
+      .select("*")
+      .order("created_at", { ascending: true });
+    if (!error && data) {
+      const grouped: Record<string, Answer[]> = {};
+      for (const a of data as Answer[]) {
+        if (!grouped[a.question_id]) grouped[a.question_id] = [];
+        grouped[a.question_id].push(a);
+      }
+      setAnswers(grouped);
+    }
+  }, []);
+
   useEffect(() => {
     fetchQuestions();
-  }, [fetchQuestions]);
+    fetchAnswers();
+  }, [fetchQuestions, fetchAnswers]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -106,6 +130,38 @@ export default function Home() {
     }
   }
 
+  function openAnswerForm(questionId: string) {
+    if (answerOpen === questionId) {
+      setAnswerOpen(null);
+    } else {
+      setAnswerOpen(questionId);
+      setAnswerName("");
+      setAnswerText("");
+    }
+  }
+
+  async function handleAnswerSubmit(e: React.FormEvent, questionId: string) {
+    e.preventDefault();
+    if (!answerName.trim() || !answerText.trim()) return;
+    setAnswerSubmitting(true);
+    setAnswerError(null);
+    const result = await supabase.from("answers").insert({
+      question_id: questionId,
+      name: answerName.trim(),
+      answer_text: answerText.trim(),
+    });
+    console.log("Answer insert result:", JSON.stringify(result));
+    if (result.error) {
+      setAnswerError(`${result.error.message} [${result.error.code}]`);
+    } else {
+      setAnswerOpen(null);
+      setAnswerName("");
+      setAnswerText("");
+      await fetchAnswers();
+    }
+    setAnswerSubmitting(false);
+  }
+
   return (
     <main className="min-h-screen px-6 py-16 bg-white dark:bg-[#0f0f0f]">
       <div className="mx-auto max-w-xl">
@@ -119,7 +175,7 @@ export default function Home() {
           <ThemeToggle />
         </div>
 
-        {/* Form */}
+        {/* Ask Form */}
         <form onSubmit={handleSubmit} className="mb-14">
           <input
             type="text"
@@ -158,32 +214,86 @@ export default function Home() {
               {questions.map((q, i) => (
                 <li
                   key={q.id}
-                  className={`flex items-start gap-5 py-5 ${i !== questions.length - 1 ? "border-b border-neutral-100 dark:border-neutral-900" : ""}`}
+                  className={`py-5 ${i !== questions.length - 1 ? "border-b border-neutral-100 dark:border-neutral-900" : ""}`}
                 >
-                  {/* Upvote */}
-                  <button
-                    onClick={() => handleUpvote(q)}
-                    disabled={votedIds.has(q.id)}
-                    aria-label="Upvote"
-                    className={`flex flex-col items-center gap-0.5 pt-0.5 transition ${
-                      votedIds.has(q.id)
-                        ? "text-neutral-300 dark:text-neutral-700 cursor-default"
-                        : "text-neutral-400 hover:text-black dark:hover:text-white cursor-pointer"
-                    }`}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 19V5M5 12l7-7 7 7" />
-                    </svg>
-                    <span className="text-xs tabular-nums">{q.upvotes}</span>
-                  </button>
+                  <div className="flex items-start gap-5">
+                    {/* Upvote */}
+                    <button
+                      onClick={() => handleUpvote(q)}
+                      disabled={votedIds.has(q.id)}
+                      aria-label="Upvote"
+                      className={`flex flex-col items-center gap-0.5 pt-0.5 transition ${
+                        votedIds.has(q.id)
+                          ? "text-neutral-300 dark:text-neutral-700 cursor-default"
+                          : "text-neutral-400 hover:text-black dark:hover:text-white cursor-pointer"
+                      }`}
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 19V5M5 12l7-7 7 7" />
+                      </svg>
+                      <span className="text-xs tabular-nums">{q.upvotes}</span>
+                    </button>
 
-                  {/* Content */}
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm leading-relaxed text-neutral-800 dark:text-neutral-200">{q.question_text}</p>
-                    <p className="mt-1.5 text-xs text-neutral-400">
-                      {q.name} · {timeAgo(q.created_at)}
-                    </p>
+                    {/* Content */}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm leading-relaxed text-neutral-800 dark:text-neutral-200">{q.question_text}</p>
+                      <div className="mt-1.5 flex items-center gap-3">
+                        <p className="text-xs text-neutral-400">
+                          {q.name} · {timeAgo(q.created_at)}
+                        </p>
+                        <button
+                          onClick={() => openAnswerForm(q.id)}
+                          className="text-xs text-neutral-400 hover:text-black dark:hover:text-white transition"
+                        >
+                          {answerOpen === q.id ? "Cancel" : `Answer${(answers[q.id]?.length ?? 0) > 0 ? ` (${answers[q.id].length})` : ""}`}
+                        </button>
+                      </div>
+                    </div>
                   </div>
+
+                  {/* Answers */}
+                  {(answers[q.id]?.length > 0 || answerOpen === q.id) && (
+                    <div className="mt-4 ml-[34px] space-y-3">
+                      {answers[q.id]?.map((a) => (
+                        <div key={a.id} className="border-l-2 border-neutral-100 dark:border-neutral-800 pl-3">
+                          <p className="text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">{a.answer_text}</p>
+                          <p className="mt-1 text-xs text-neutral-400">{a.name} · {timeAgo(a.created_at)}</p>
+                        </div>
+                      ))}
+
+                      {/* Answer Form */}
+                      {answerOpen === q.id && (
+                        <form onSubmit={(e) => handleAnswerSubmit(e, q.id)} className="pt-1">
+                          <input
+                            type="text"
+                            value={answerName}
+                            onChange={(e) => setAnswerName(e.target.value)}
+                            placeholder="Your name"
+                            maxLength={80}
+                            required
+                            className="mb-2 w-full bg-transparent text-xs text-black dark:text-white placeholder-neutral-400 outline-none border-b border-neutral-200 dark:border-neutral-800 pb-1.5 focus:border-neutral-400 dark:focus:border-neutral-600 transition"
+                          />
+                          <textarea
+                            value={answerText}
+                            onChange={(e) => setAnswerText(e.target.value)}
+                            placeholder="Your answer…"
+                            rows={2}
+                            maxLength={1000}
+                            required
+                            className="mb-3 w-full resize-none bg-transparent text-xs text-black dark:text-white placeholder-neutral-400 outline-none border-b border-neutral-200 dark:border-neutral-800 pb-1.5 focus:border-neutral-400 dark:focus:border-neutral-600 transition"
+                          />
+                          {answerError && <p className="mb-2 text-xs text-red-500">{answerError}</p>}
+                          <button
+                            type="submit"
+                            disabled={answerSubmitting || !answerName.trim() || !answerText.trim()}
+                            className="text-xs text-neutral-400 hover:text-black dark:hover:text-white transition disabled:opacity-30 disabled:cursor-not-allowed"
+                          >
+                            {answerSubmitting ? "Posting…" : "Post answer →"}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

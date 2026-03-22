@@ -12,3 +12,11 @@ export type Question = {
   upvotes: number
   created_at: string
 }
+
+export type Answer = {
+  id: string
+  question_id: string
+  name: string
+  answer_text: string
+  created_at: string
+}
